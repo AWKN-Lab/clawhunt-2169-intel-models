@@ -5,7 +5,6 @@ the copy, and runs the test that must catch it. A mutation is CAUGHT
 when the target test fails on the buggy copy, MISSED when it still
 passes. The mutation text must apply exactly once, otherwise the run
 errors out instead of reporting a false PASS.
-
 M1: approval exactly-one CHECK removed from models -> AC3 test
     (both ids inserted) must fail.
 M2: UNIQUE (org_id, issue_no) removed from models -> AC2 duplicate
@@ -22,9 +21,11 @@ M7: migration creates intel_alerts under a wrong table name ->
     AC1 migration test (five tables present) must fail.
 M8: Pydantic exactly-one validator disabled in schemas -> schema
     test (both ids) must fail.
+M9: cross-org reference check disabled in constraints (M8 guard
+    switched off) -> cross-org approval test must fail.
 
 Run: python3 scripts/mutation_check.py
-Exit 0 only if all 8 mutations are caught.
+Exit 0 only if all 9 mutations are caught.
 """
 from __future__ import annotations
 
@@ -134,6 +135,10 @@ MUTATIONS = [
      "        if len(filled) != 1:",
      "        if False:",
      "test_schema_approval_rejects_both_ids"),
+    ("M9", "src/constraints.py",
+     "    if row.org_id != org_id:\n",
+     "    if False:\n",
+     "test_m8_approval_cross_org_item_rejected"),
 ]
 
 

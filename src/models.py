@@ -12,13 +12,22 @@ Design notes (all data is fictional test data):
   Production may switch to native PG ENUMs with a follow-up migration;
   see README "Production wiring points".
 - UUIDs are stored as 36-character strings (str(uuid4)) for the same
-  reason: identical DDL on SQLite and PostgreSQL 16, and `alembic check`
-  reports zero drift on both. Production may switch the columns to
-  native UUID with a follow-up migration.
+  reason: identical DDL on SQLite and PostgreSQL 16. `alembic check`
+  reports zero drift on the SQLite drill database only.
+  PostgreSQL 16 has not been run here; see README.
 - intel_approvals carries a CHECK constraint that exactly one of
   item_id / brief_id is filled (acceptance criterion 3).
 - intel_briefs carries UNIQUE (org_id, issue_no) (acceptance criterion 2).
 - intel_brief_items carries UNIQUE (brief_id, item_id).
+- Cross-org references: the foreign keys below link IDs only
+  (e.g. intel_approvals.item_id -> intel_check_items.id). The database
+  layer does NOT check that the referenced row belongs to the same
+  org_id as the new row. Cross-org consistency is enforced by the
+  application-layer checks in src/constraints.py
+  (validate_reference_org and friends; create_approval /
+  create_brief_item / create_alert call them before insert) plus the
+  UNIQUE constraints. Production may add composite foreign keys
+  (org_id, id) or a trigger; see README "Production wiring points".
 """
 from __future__ import annotations
 
@@ -113,7 +122,10 @@ class IntelApproval(_Common, Base):
     """Approval / rejection of one check item or one brief (审批).
 
     Exactly one of item_id / brief_id must be filled; the database
-    CHECK constraint enforces it (acceptance criterion 3).
+    CHECK constraint enforces it (acceptance criterion 3). The foreign
+    keys link IDs only: whether the referenced row belongs to the same
+    org is checked by src/constraints.py before insert (M8), not by
+    the database layer.
     """
 
     __tablename__ = "intel_approvals"

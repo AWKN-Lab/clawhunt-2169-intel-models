@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # #2169 sample: one-command self-test (setup.sh)
 #
-# Steps: 1/4 pytest; 2/4 mutation self-proof; 3/4 alembic check
-# (zero drift on a scratch SQLite database); 4/4 MANIFEST check.
+# Steps: 1/5 pytest; 2/5 mutation self-proof; 3/5 alembic check
+# (zero drift on a scratch SQLite database); 4/5 drift-scope check
+# (every zero-drift claim scoped to SQLite); 5/5 MANIFEST check.
 # Any failing step exits non-zero. venv is created inside the repo
 # (home directory), never under /tmp.
 set -u
@@ -48,13 +49,13 @@ if [ -z "$TEST_PY" ]; then
 fi
 [ -n "$TEST_PY" ] || { echo "SELFTEST: FAIL (no test interpreter with deps)"; exit 1; }
 
-echo "== 1/4 pytest =="
+echo "== 1/5 pytest =="
 "$TEST_PY" -m pytest -q tests/ || { echo "SELFTEST: FAIL (pytest)"; exit 1; }
 
-echo "== 2/4 mutation check =="
+echo "== 2/5 mutation check =="
 "$TEST_PY" scripts/mutation_check.py || { echo "SELFTEST: FAIL (mutation check)"; exit 1; }
 
-echo "== 3/4 alembic check (zero drift, scratch SQLite) =="
+echo "== 3/5 alembic check (zero drift, scratch SQLite) =="
 DRILL_DB="$PWD/.drill-check.db"
 rm -f "$DRILL_DB"
 export INTEL_MODELS_DATABASE_URL="sqlite:///$DRILL_DB"
@@ -64,7 +65,10 @@ export INTEL_MODELS_DATABASE_URL="sqlite:///$DRILL_DB"
 "$TEST_PY" -m alembic check || { echo "SELFTEST: FAIL (alembic check drift)"; exit 1; }
 rm -f "$DRILL_DB"
 
-echo "== 4/4 MANIFEST check =="
+echo "== 4/5 drift-scope check (zero drift claims scoped to SQLite) =="
+"$TEST_PY" scripts/drift_scope_check.py || { echo "SELFTEST: FAIL (drift-scope check)"; exit 1; }
+
+echo "== 5/5 MANIFEST check =="
 [ -f MANIFEST ] || { echo "SELFTEST: FAIL (MANIFEST missing)"; exit 1; }
 (cd "$(pwd)" && sha256sum -c MANIFEST) || { echo "SELFTEST: FAIL (MANIFEST mismatch)"; exit 1; }
 

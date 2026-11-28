@@ -1,7 +1,8 @@
 """Migration helpers for S5-INTEL-003 (ClawHunt #2169).
 
 Thin wrappers around the Alembic CLI/config API: upgrade to head,
-downgrade to base, and the zero-drift check (`alembic check`).
+downgrade to base, and the drift check (`alembic check` on the
+SQLite drill database).
 The migration itself lives in
 alembic/versions/0001_create_intel_tables.py.
 """
@@ -48,10 +49,12 @@ def current_revision(db_url: str) -> str | None:
 
 
 def check_zero_drift(db_url: str) -> list[str]:
-    """Return the list of autogenerate differences (empty = zero drift).
+    """Return the list of autogenerate differences
+    (empty = zero drift on the SQLite drill database).
 
     Equivalent to `alembic check` for this single-revision history:
     compares the models metadata against the live database schema.
+    PostgreSQL 16 has not been run here; see README.
     """
     from alembic.autogenerate import compare_metadata
     from alembic.migration import MigrationContext

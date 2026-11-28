@@ -12,7 +12,8 @@ the CHECK constraints for every enumerated value, UNIQUE
 intel_brief_items, and the exactly-one-target CHECK on intel_approvals.
 Downgrade drops the five tables in reverse dependency order, so
 upgrade / downgrade is reversible and `alembic check` reports zero
-drift (acceptance criterion 1).
+drift on the SQLite drill database (acceptance criterion 1).
+PostgreSQL 16 has not been run here; see README.
 """
 from __future__ import annotations
 

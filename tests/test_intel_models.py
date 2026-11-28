@@ -6,8 +6,8 @@ Acceptance criteria (platform verbatim, see 2169-ac.txt):
   AC3: intel_approvals 同时填写 item_id 与 brief_id 时写入失败（有测试）
 
 All data is fictional test data (org-fict-001, 2026-W45, made-up UUIDs).
-The drill database is a temporary SQLite file; production runs the same
-migration on PostgreSQL 16 (see README).
+The drill database is a temporary SQLite file; the same migration file
+targets PostgreSQL 16 but was not run on it here (see README).
 """
 from __future__ import annotations
 
@@ -28,8 +28,14 @@ ROOT = Path(__file__).resolve().parents[1]
 from src import migration as mig  # noqa: E402
 from src.constraints import (  # noqa: E402
     check_issue_no_available,
+    create_alert,
     create_approval,
+    create_brief_item,
+    validate_alert_org,
+    validate_approval_org,
     validate_approval_target,
+    validate_brief_item_org,
+    validate_reference_org,
 )
 from src.models import (  # noqa: E402
     TABLES,
@@ -280,6 +286,133 @@ def test_ac3_direct_sql_both_ids_rejected(session):
         )
         session.flush()
     session.rollback()
+
+
+# ------------------------------------------- cross-org references (M8)
+# The foreign keys link IDs only, so the database layer cannot reject
+# a cross-org reference. The application-layer checks in
+# src/constraints.py must refuse it before insert; these tests prove
+# the refusal (and that same-org references pass).
+def test_m8_approval_cross_org_item_rejected(session):
+    """M8: an org-A approval pointing at an org-B check item is refused."""
+    item_b = make_item(session, org=ORG_B)
+    session.commit()
+    with pytest.raises(ValueError, match="cross-org reference refused"):
+        validate_approval_org(session, ORG_A, item_id=item_b.id)
+    with pytest.raises(ValueError, match="cross-org reference refused"):
+        create_approval(session, org_id=ORG_A, item_id=item_b.id,
+                        brief_id=None, action="approve",
+                        approver_id=_uid())
+
+
+def test_m8_approval_cross_org_brief_rejected(session):
+    """M8: an org-A approval pointing at an org-B brief is refused."""
+    brief_b = make_brief(session, org=ORG_B)
+    session.commit()
+    with pytest.raises(ValueError, match="cross-org reference refused"):
+        validate_approval_org(session, ORG_A, brief_id=brief_b.id)
+    with pytest.raises(ValueError, match="cross-org reference refused"):
+        create_approval(session, org_id=ORG_A, item_id=None,
+                        brief_id=brief_b.id, action="approve",
+                        approver_id=_uid())
+
+
+def test_m8_approval_same_org_allowed(session):
+    """M8 control: an org-A approval pointing at org-A records passes."""
+    item = make_item(session, org=ORG_A)
+    brief = make_brief(session, org=ORG_A)
+    session.commit()
+    validate_approval_org(session, ORG_A, item_id=item.id)
+    validate_approval_org(session, ORG_A, brief_id=brief.id)
+    row = create_approval(session, org_id=ORG_A, item_id=item.id,
+                          brief_id=None, action="approve",
+                          approver_id=_uid())
+    assert row.id is not None
+
+
+def test_m8_brief_item_cross_org_brief_rejected(session):
+    """M8: an org-A brief item pointing at an org-B brief is refused."""
+    item = make_item(session, org=ORG_A)
+    brief_b = make_brief(session, org=ORG_B)
+    session.commit()
+    with pytest.raises(ValueError, match="cross-org reference refused"):
+        validate_brief_item_org(session, ORG_A, brief_b.id, item.id)
+    with pytest.raises(ValueError, match="cross-org reference refused"):
+        create_brief_item(session, org_id=ORG_A, brief_id=brief_b.id,
+                          item_id=item.id, section="headlines",
+                          sort_order=1)
+
+
+def test_m8_brief_item_cross_org_item_rejected(session):
+    """M8: an org-A brief item pointing at an org-B check item is refused."""
+    item_b = make_item(session, org=ORG_B)
+    brief = make_brief(session, org=ORG_A)
+    session.commit()
+    with pytest.raises(ValueError, match="cross-org reference refused"):
+        validate_brief_item_org(session, ORG_A, brief.id, item_b.id)
+    with pytest.raises(ValueError, match="cross-org reference refused"):
+        create_brief_item(session, org_id=ORG_A, brief_id=brief.id,
+                          item_id=item_b.id, section="headlines",
+                          sort_order=1)
+
+
+def test_m8_brief_item_same_org_allowed(session):
+    """M8 control: an org-A brief item pointing at org-A records passes."""
+    item = make_item(session, org=ORG_A)
+    brief = make_brief(session, org=ORG_A)
+    session.commit()
+    validate_brief_item_org(session, ORG_A, brief.id, item.id)
+    row = create_brief_item(session, org_id=ORG_A, brief_id=brief.id,
+                            item_id=item.id, section="headlines",
+                            sort_order=1)
+    assert row.id is not None
+
+
+def test_m8_alert_cross_org_item_rejected(session):
+    """M8: an org-A alert pointing at an org-B check item is refused."""
+    item_b = make_item(session, org=ORG_B)
+    session.commit()
+    with pytest.raises(ValueError, match="cross-org reference refused"):
+        validate_alert_org(session, ORG_A, item_b.id)
+    with pytest.raises(ValueError, match="cross-org reference refused"):
+        create_alert(session, org_id=ORG_A, item_id=item_b.id,
+                     manager_id=_uid(),
+                     alert_type="same_day_high_relevance",
+                     status="pending")
+
+
+def test_m8_alert_same_org_allowed(session):
+    """M8 control: an org-A alert pointing at an org-A check item passes."""
+    item = make_item(session, org=ORG_A)
+    session.commit()
+    validate_alert_org(session, ORG_A, item.id)
+    row = create_alert(session, org_id=ORG_A, item_id=item.id,
+                       manager_id=_uid(),
+                       alert_type="same_day_high_relevance",
+                       status="pending")
+    assert row.id is not None
+
+
+def test_m8_missing_reference_rejected(session):
+    """M8: a reference to a record that does not exist is refused."""
+    with pytest.raises(ValueError, match="not found"):
+        validate_reference_org(session, ORG_A, IntelCheckItem,
+                               _uid(), "intel_check_items")
+    with pytest.raises(ValueError, match="not found"):
+        validate_approval_org(session, ORG_A, item_id=_uid())
+
+
+# ------------------------------------------------------- drift scope (M9)
+def test_m9_drift_claims_scoped_to_sqlite():
+    """M9: every drift claim in the sample is scoped to SQLite.
+
+    Every zero-drift claim in the sample must be scoped to SQLite;
+    the drift-scope check script enforces it (AC1 verbatim quotes
+    are exempt: they quote the platform criterion, not a measurement).
+    """
+    from scripts.drift_scope_check import find_violations
+
+    assert find_violations(ROOT) == []
 
 
 # ------------------------------------------------------- enum / unique
