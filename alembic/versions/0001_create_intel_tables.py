@@ -10,6 +10,10 @@ intel_brief_items and intel_alerts with the common fields
 the CHECK constraints for every enumerated value, UNIQUE
 (org_id, issue_no) on intel_briefs, UNIQUE (brief_id, item_id) on
 intel_brief_items, and the exactly-one-target CHECK on intel_approvals.
+Cross-org references use composite (org_id, id) foreign keys (M15):
+intel_check_items and intel_briefs carry UNIQUE (org_id, id) so the
+composite keys have a unique parent, and a direct SQL write that
+points across orgs fails at the database layer.
 Downgrade drops the five tables in reverse dependency order, so
 upgrade / downgrade is reversible and `alembic check` reports zero
 drift on the SQLite drill database (acceptance criterion 1).
@@ -49,6 +53,7 @@ def upgrade() -> None:
                   server_default=sa.text("'pending'")),
         sa.Column("checked_by", sa.String(36), nullable=True),
         sa.Column("checked_at", sa.DateTime(timezone=True), nullable=True),
+        sa.UniqueConstraint("org_id", "id", name="uq_check_items_org_id"),
         sa.CheckConstraint(
             "field IN ('summary_number', 'summary_date', 'deadline',"
             " 'publisher', 'published_at', 'condition')",
@@ -72,6 +77,7 @@ def upgrade() -> None:
         sa.Column("compiled_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("approved_by", sa.String(36), nullable=True),
         sa.Column("approved_at", sa.DateTime(timezone=True), nullable=True),
+        sa.UniqueConstraint("org_id", "id", name="uq_briefs_org_id"),
         sa.UniqueConstraint("org_id", "issue_no",
                             name="uq_briefs_org_issue_no"),
         sa.CheckConstraint(
@@ -85,13 +91,21 @@ def upgrade() -> None:
     op.create_table(
         "intel_approvals",
         *COMMON_COLUMNS,
-        sa.Column("item_id", sa.String(36),
-                  sa.ForeignKey("intel_check_items.id"), nullable=True),
-        sa.Column("brief_id", sa.String(36),
-                  sa.ForeignKey("intel_briefs.id"), nullable=True),
+        sa.Column("item_id", sa.String(36), nullable=True),
+        sa.Column("brief_id", sa.String(36), nullable=True),
         sa.Column("action", sa.String(16), nullable=False),
         sa.Column("approver_id", sa.String(36), nullable=False),
         sa.Column("comment", sa.Text(), nullable=True),
+        sa.ForeignKeyConstraint(
+            ("org_id", "item_id"),
+            ("intel_check_items.org_id", "intel_check_items.id"),
+            name="fk_approvals_org_item",
+        ),
+        sa.ForeignKeyConstraint(
+            ("org_id", "brief_id"),
+            ("intel_briefs.org_id", "intel_briefs.id"),
+            name="fk_approvals_org_brief",
+        ),
         sa.CheckConstraint(
             "(item_id IS NULL AND brief_id IS NOT NULL) OR"
             " (item_id IS NOT NULL AND brief_id IS NULL)",
@@ -109,13 +123,21 @@ def upgrade() -> None:
     op.create_table(
         "intel_brief_items",
         *COMMON_COLUMNS,
-        sa.Column("brief_id", sa.String(36),
-                  sa.ForeignKey("intel_briefs.id"), nullable=False),
-        sa.Column("item_id", sa.String(36),
-                  sa.ForeignKey("intel_check_items.id"), nullable=False),
+        sa.Column("brief_id", sa.String(36), nullable=False),
+        sa.Column("item_id", sa.String(36), nullable=False),
         sa.Column("section", sa.String(64), nullable=True),
         sa.Column("sort_order", sa.Integer(), nullable=False,
                   server_default=sa.text("0")),
+        sa.ForeignKeyConstraint(
+            ("org_id", "brief_id"),
+            ("intel_briefs.org_id", "intel_briefs.id"),
+            name="fk_brief_items_org_brief",
+        ),
+        sa.ForeignKeyConstraint(
+            ("org_id", "item_id"),
+            ("intel_check_items.org_id", "intel_check_items.id"),
+            name="fk_brief_items_org_item",
+        ),
         sa.UniqueConstraint("brief_id", "item_id",
                             name="uq_brief_items_brief_item"),
     )
@@ -126,13 +148,17 @@ def upgrade() -> None:
     op.create_table(
         "intel_alerts",
         *COMMON_COLUMNS,
-        sa.Column("item_id", sa.String(36),
-                  sa.ForeignKey("intel_check_items.id"), nullable=False),
+        sa.Column("item_id", sa.String(36), nullable=False),
         sa.Column("manager_id", sa.String(36), nullable=False),
         sa.Column("alert_type", sa.String(64), nullable=False),
         sa.Column("status", sa.String(16), nullable=False,
                   server_default=sa.text("'pending'")),
         sa.Column("delivered_at", sa.DateTime(timezone=True), nullable=True),
+        sa.ForeignKeyConstraint(
+            ("org_id", "item_id"),
+            ("intel_check_items.org_id", "intel_check_items.id"),
+            name="fk_alerts_org_item",
+        ),
         sa.CheckConstraint(
             "alert_type IN ('same_day_high_relevance')",
             name="ck_alerts_alert_type",

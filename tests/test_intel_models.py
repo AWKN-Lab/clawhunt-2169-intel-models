@@ -68,9 +68,18 @@ def _week() -> datetime:
 @pytest.fixture()
 def session():
     engine = create_engine("sqlite:///:memory:")
-    with engine.connect() as conn:
-        conn.execute(text("PRAGMA foreign_keys=ON"))
-        conn.commit()
+    # Foreign keys are off by default in SQLite: enable them on every
+    # connection, so the composite (org_id, id) foreign keys (M15)
+    # are actually enforced in every test, not only on one pooled
+    # connection.
+    from sqlalchemy import event
+
+    @event.listens_for(engine, "connect")
+    def _fk_on(dbapi_conn, _record):
+        cursor = dbapi_conn.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
     from src.models import Base
 
     Base.metadata.create_all(engine)
@@ -289,10 +298,12 @@ def test_ac3_direct_sql_both_ids_rejected(session):
 
 
 # ------------------------------------------- cross-org references (M8)
-# The foreign keys link IDs only, so the database layer cannot reject
-# a cross-org reference. The application-layer checks in
-# src/constraints.py must refuse it before insert; these tests prove
-# the refusal (and that same-org references pass).
+# The application-layer checks in src/constraints.py refuse a
+# cross-org reference before insert with a readable error; the
+# composite (org_id, id) foreign keys (M15) enforce the same rule at
+# the database layer, so even a direct SQL write is rejected. These
+# tests prove the application-layer refusal (and that same-org
+# references pass); the M15 tests below prove the database refusal.
 def test_m8_approval_cross_org_item_rejected(session):
     """M8: an org-A approval pointing at an org-B check item is refused."""
     item_b = make_item(session, org=ORG_B)
@@ -400,6 +411,125 @@ def test_m8_missing_reference_rejected(session):
                                _uid(), "intel_check_items")
     with pytest.raises(ValueError, match="not found"):
         validate_approval_org(session, ORG_A, item_id=_uid())
+
+
+# --------------------------------- composite FKs, direct SQL (M15)
+# The composite (org_id, id) foreign keys must reject a cross-org
+# reference at the database layer, even for a raw SQL INSERT that
+# bypasses every application-layer helper. The application-layer
+# checks (M8) stay as the first line of defence; these tests prove
+# the database is the final enforcer.
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def test_m15_direct_sql_cross_org_approval_rejected(session):
+    """M15: direct SQL approval in org A pointing at an org-B item fails."""
+    item_b = make_item(session, org=ORG_B)
+    session.commit()
+    with pytest.raises(IntegrityError):
+        session.execute(
+            text(
+                "INSERT INTO intel_approvals (id, org_id, created_at,"
+                " updated_at, item_id, brief_id, action, approver_id)"
+                " VALUES (:id, :org, :now, :now, :item, NULL,"
+                " 'approve', :approver)"
+            ),
+            {"id": _uid(), "org": ORG_A, "now": _now(),
+             "item": item_b.id, "approver": _uid()},
+        )
+        session.flush()
+    session.rollback()
+
+
+def test_m15_direct_sql_cross_org_brief_approval_rejected(session):
+    """M15: direct SQL approval in org A pointing at an org-B brief fails."""
+    brief_b = make_brief(session, org=ORG_B)
+    session.commit()
+    with pytest.raises(IntegrityError):
+        session.execute(
+            text(
+                "INSERT INTO intel_approvals (id, org_id, created_at,"
+                " updated_at, item_id, brief_id, action, approver_id)"
+                " VALUES (:id, :org, :now, :now, NULL, :brief,"
+                " 'approve', :approver)"
+            ),
+            {"id": _uid(), "org": ORG_A, "now": _now(),
+             "brief": brief_b.id, "approver": _uid()},
+        )
+        session.flush()
+    session.rollback()
+
+
+def test_m15_direct_sql_cross_org_brief_item_rejected(session):
+    """M15: direct SQL brief item in org A pointing at an org-B brief fails."""
+    item = make_item(session, org=ORG_A)
+    brief_b = make_brief(session, org=ORG_B)
+    session.commit()
+    with pytest.raises(IntegrityError):
+        session.execute(
+            text(
+                "INSERT INTO intel_brief_items (id, org_id, created_at,"
+                " updated_at, brief_id, item_id, section, sort_order)"
+                " VALUES (:id, :org, :now, :now, :brief, :item,"
+                " 'headlines', 1)"
+            ),
+            {"id": _uid(), "org": ORG_A, "now": _now(),
+             "brief": brief_b.id, "item": item.id},
+        )
+        session.flush()
+    session.rollback()
+
+
+def test_m15_direct_sql_cross_org_alert_rejected(session):
+    """M15: direct SQL alert in org A pointing at an org-B item fails."""
+    item_b = make_item(session, org=ORG_B)
+    session.commit()
+    with pytest.raises(IntegrityError):
+        session.execute(
+            text(
+                "INSERT INTO intel_alerts (id, org_id, created_at,"
+                " updated_at, item_id, manager_id, alert_type, status)"
+                " VALUES (:id, :org, :now, :now, :item, :manager,"
+                " 'same_day_high_relevance', 'pending')"
+            ),
+            {"id": _uid(), "org": ORG_A, "now": _now(),
+             "item": item_b.id, "manager": _uid()},
+        )
+        session.flush()
+    session.rollback()
+
+
+def test_m15_direct_sql_same_org_allowed(session):
+    """M15 control: direct SQL same-org writes still pass."""
+    item = make_item(session, org=ORG_A)
+    session.commit()
+    session.execute(
+        text(
+            "INSERT INTO intel_approvals (id, org_id, created_at,"
+            " updated_at, item_id, brief_id, action, approver_id)"
+            " VALUES (:id, :org, :now, :now, :item, NULL,"
+            " 'approve', :approver)"
+        ),
+        {"id": _uid(), "org": ORG_A, "now": _now(),
+         "item": item.id, "approver": _uid()},
+    )
+    session.commit()
+    assert session.query(IntelApproval).count() == 1
+
+
+def test_m15_orm_cross_org_insert_rejected(session):
+    """M15: an ORM insert that bypasses the helpers is also refused."""
+    item_b = make_item(session, org=ORG_B)
+    session.commit()
+    with pytest.raises(IntegrityError):
+        row = IntelApproval(
+            org_id=ORG_A, site_id=SITE, item_id=item_b.id, brief_id=None,
+            action="approve", approver_id=_uid(),
+        )
+        session.add(row)
+        session.flush()
+    session.rollback()
 
 
 # ------------------------------------------------------- drift scope (M9)

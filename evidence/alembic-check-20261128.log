@@ -1,14 +1,5 @@
 INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
 INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
-INFO  [alembic.runtime.migration] Running upgrade  -> 0001_create_intel_tables, Create the five intel tables (S5-INTEL-003, ClawHunt #2169).
-INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
-INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
-INFO  [alembic.runtime.migration] Running downgrade 0001_create_intel_tables -> , Create the five intel tables (S5-INTEL-003, ClawHunt #2169).
-INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
-INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
-INFO  [alembic.runtime.migration] Running upgrade  -> 0001_create_intel_tables, Create the five intel tables (S5-INTEL-003, ClawHunt #2169).
-INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
-INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
 INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.schemas
 INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.tables
 INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.types

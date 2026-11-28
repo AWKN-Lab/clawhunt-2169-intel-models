@@ -6,20 +6,18 @@ enforcer (a direct SQL insert must fail the same way), while these
 helpers let the API layer reject bad input before it reaches the DB.
 All data is fictional test data.
 
-Database-layer status (M8, honest wording -- do not overclaim):
-the foreign keys in src/models.py link IDs only
-(e.g. intel_approvals.item_id -> intel_check_items.id,
-intel_brief_items.brief_id -> intel_briefs.id,
-intel_alerts.item_id -> intel_check_items.id). The database layer
-does NOT check that a referenced row belongs to the same org_id as
-the row being inserted. Cross-org consistency is enforced here, in
-the application layer: validate_reference_org (and the
-validate_*_org wrappers) compare the referenced row's org_id with
-the new row's org_id before insert and refuse a mismatch, and the
-create_* helpers call them before writing. The UNIQUE constraints
-(org_id, issue_no) and (brief_id, item_id) are database-enforced.
-Production may add composite foreign keys (org_id, id) or a trigger
-so the database enforces cross-org consistency too; see README.
+Database-layer status (M8, M15, honest wording -- do not overclaim):
+the foreign keys in src/models.py are composite (org_id, id) keys
+(e.g. intel_approvals (org_id, item_id) ->
+intel_check_items (org_id, id)), so the database layer itself rejects
+a cross-org reference, including a direct SQL insert that bypasses
+this module. The application-layer checks below remain the first
+line of defence: validate_reference_org (and the validate_*_org
+wrappers) compare the referenced row's org_id with the new row's
+org_id before insert and refuse a mismatch with a readable error,
+and the create_* helpers call them before writing. The UNIQUE
+constraints (org_id, issue_no) and (brief_id, item_id) are also
+database-enforced.
 """
 from __future__ import annotations
 
@@ -93,10 +91,11 @@ def validate_reference_org(session: Session, org_id: str, model,
 
     Raises ValueError if the record does not exist, or if its org_id
     differs from org_id. This is the single application-layer guard
-    for every cross-table reference in this work order (M8): the
-    foreign keys link IDs only, so without this check an approval in
-    org A could point at a brief in org B. Callers must run this
-    before insert; the create_* helpers below do.
+    for every cross-table reference in this work order (M8): it gives
+    a readable error before insert. The composite (org_id, id)
+    foreign keys (M15) enforce the same rule at the database layer,
+    so a direct SQL insert that bypasses this check still fails.
+    Callers must run this before insert; the create_* helpers below do.
     """
     row = session.get(model, str(record_id))
     if row is None:
@@ -158,9 +157,9 @@ def create_approval(session: Session, **kwargs) -> IntelApproval:
     and validate_approval_org (the target lives in the same org) before
     insert. The DB CHECK constraint re-validates the exactly-one rule;
     a direct SQL insert that fills both ids still fails with
-    IntegrityError. A direct SQL insert that points across orgs is
-    NOT rejected by the database (foreign keys link IDs only); the
-    API layer must call this helper or validate_approval_org first.
+    IntegrityError. A direct SQL insert that points across orgs now
+    fails the same way: the composite (org_id, id) foreign key (M15)
+    rejects it at the database layer.
     """
     validate_approval_target(kwargs.get("item_id"), kwargs.get("brief_id"))
     validate_approval_org(session, kwargs.get("org_id"),
@@ -180,9 +179,9 @@ def create_brief_item(session: Session, **kwargs) -> IntelBriefItem:
 
     Both the brief and the check item must belong to the same org as
     the new row; otherwise ValueError. The DB UNIQUE (brief_id,
-    item_id) constraint re-validates the pair; a direct SQL insert
-    that points across orgs is NOT rejected by the database, so the
-    API layer must call this helper or validate_brief_item_org first.
+    item_id) constraint re-validates the pair, and the composite
+    (org_id, id) foreign keys (M15) reject a direct SQL insert that
+    points across orgs with IntegrityError.
     """
     validate_brief_item_org(session, kwargs.get("org_id"),
                             kwargs.get("brief_id"), kwargs.get("item_id"))
@@ -200,10 +199,9 @@ def create_alert(session: Session, **kwargs) -> IntelAlert:
     """Insert an intel_alerts row after the cross-org check (M8).
 
     The referenced check item must belong to the same org as the new
-    alert; otherwise ValueError. A direct SQL insert that points
-    across orgs is NOT rejected by the database (foreign keys link
-    IDs only), so the API layer must call this helper or
-    validate_alert_org first.
+    alert; otherwise ValueError. The composite (org_id, id) foreign
+    key (M15) rejects a direct SQL insert that points across orgs
+    with IntegrityError.
     """
     validate_alert_org(session, kwargs.get("org_id"),
                        kwargs.get("item_id"))

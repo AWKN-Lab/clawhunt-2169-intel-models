@@ -23,9 +23,12 @@ M8: Pydantic exactly-one validator disabled in schemas -> schema
     test (both ids) must fail.
 M9: cross-org reference check disabled in constraints (M8 guard
     switched off) -> cross-org approval test must fail.
+M10: composite (org_id, id) foreign key removed from models (M15
+    guard switched off) -> direct-SQL cross-org alert test must
+    fail (the database no longer rejects the write).
 
 Run: python3 scripts/mutation_check.py
-Exit 0 only if all 9 mutations are caught.
+Exit 0 only if all 10 mutations are caught.
 """
 from __future__ import annotations
 
@@ -139,6 +142,14 @@ MUTATIONS = [
      "    if row.org_id != org_id:\n",
      "    if False:\n",
      "test_m8_approval_cross_org_item_rejected"),
+    ("M10", "src/models.py",
+     '        ForeignKeyConstraint(\n'
+     '            ("org_id", "item_id"),\n'
+     '            ("intel_check_items.org_id", "intel_check_items.id"),\n'
+     '            name="fk_alerts_org_item",\n'
+     '        ),\n',
+     "",
+     "test_m15_direct_sql_cross_org_alert_rejected"),
 ]
 
 

@@ -19,15 +19,17 @@ Design notes (all data is fictional test data):
   item_id / brief_id is filled (acceptance criterion 3).
 - intel_briefs carries UNIQUE (org_id, issue_no) (acceptance criterion 2).
 - intel_brief_items carries UNIQUE (brief_id, item_id).
-- Cross-org references: the foreign keys below link IDs only
-  (e.g. intel_approvals.item_id -> intel_check_items.id). The database
-  layer does NOT check that the referenced row belongs to the same
-  org_id as the new row. Cross-org consistency is enforced by the
-  application-layer checks in src/constraints.py
+- Cross-org references (M8, M15): every foreign key is a composite
+  (org_id, id) key -- e.g. intel_approvals (org_id, item_id) ->
+  intel_check_items (org_id, id). The database itself rejects a
+  cross-org reference, including a direct SQL write that bypasses
+  the application layer. The referenced tables carry
+  UNIQUE (org_id, id) so the composite key has a unique parent.
+  The application-layer checks in src/constraints.py
   (validate_reference_org and friends; create_approval /
-  create_brief_item / create_alert call them before insert) plus the
-  UNIQUE constraints. Production may add composite foreign keys
-  (org_id, id) or a trigger; see README "Production wiring points".
+  create_brief_item / create_alert call them before insert) remain
+  as the first line of defence with readable errors. Production
+  keeps the same composite keys.
 """
 from __future__ import annotations
 
@@ -36,10 +38,10 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     CheckConstraint,
+    ForeignKeyConstraint,
     text,
     Column,
     DateTime,
-    ForeignKey,
     Index,
     Integer,
     String,
@@ -92,6 +94,8 @@ class IntelCheckItem(_Common, Base):
 
     __tablename__ = "intel_check_items"
     __table_args__ = (
+        # M15: unique parent for the composite (org_id, id) foreign keys.
+        UniqueConstraint("org_id", "id", name="uq_check_items_org_id"),
         CheckConstraint(
             "field IN ('summary_number', 'summary_date', 'deadline',"
             " 'publisher', 'published_at', 'condition')",
@@ -122,14 +126,24 @@ class IntelApproval(_Common, Base):
     """Approval / rejection of one check item or one brief (审批).
 
     Exactly one of item_id / brief_id must be filled; the database
-    CHECK constraint enforces it (acceptance criterion 3). The foreign
-    keys link IDs only: whether the referenced row belongs to the same
-    org is checked by src/constraints.py before insert (M8), not by
-    the database layer.
+    CHECK constraint enforces it (acceptance criterion 3). The
+    foreign keys are composite (org_id, id) (M15): a reference to a
+    record in another org is rejected by the database itself, not
+    only by the application-layer check in src/constraints.py (M8).
     """
 
     __tablename__ = "intel_approvals"
     __table_args__ = (
+        ForeignKeyConstraint(
+            ("org_id", "item_id"),
+            ("intel_check_items.org_id", "intel_check_items.id"),
+            name="fk_approvals_org_item",
+        ),
+        ForeignKeyConstraint(
+            ("org_id", "brief_id"),
+            ("intel_briefs.org_id", "intel_briefs.id"),
+            name="fk_approvals_org_brief",
+        ),
         CheckConstraint(
             "(item_id IS NULL AND brief_id IS NOT NULL) OR"
             " (item_id IS NOT NULL AND brief_id IS NULL)",
@@ -144,8 +158,8 @@ class IntelApproval(_Common, Base):
         Index("ix_approvals_brief_id", "brief_id"),
     )
 
-    item_id = Column(String(36), ForeignKey("intel_check_items.id"), nullable=True)
-    brief_id = Column(String(36), ForeignKey("intel_briefs.id"), nullable=True)
+    item_id = Column(String(36), nullable=True)
+    brief_id = Column(String(36), nullable=True)
     action = Column(String(16), nullable=False)
     approver_id = Column(String(36), nullable=False)
     comment = Column(Text, nullable=True)
@@ -160,6 +174,8 @@ class IntelBrief(_Common, Base):
 
     __tablename__ = "intel_briefs"
     __table_args__ = (
+        # M15: unique parent for the composite (org_id, id) foreign keys.
+        UniqueConstraint("org_id", "id", name="uq_briefs_org_id"),
         UniqueConstraint("org_id", "issue_no", name="uq_briefs_org_issue_no"),
         CheckConstraint(
             "status IN ('draft', 'in_review', 'approved', 'published',"
@@ -179,27 +195,52 @@ class IntelBrief(_Common, Base):
 
 
 class IntelBriefItem(_Common, Base):
-    """One check item placed in one brief (简报内容行)."""
+    """One check item placed in one brief (简报内容行).
+
+    Both references are composite (org_id, id) foreign keys (M15):
+    the brief and the check item must belong to the same org as the
+    brief-item row, enforced by the database itself.
+    """
 
     __tablename__ = "intel_brief_items"
     __table_args__ = (
+        ForeignKeyConstraint(
+            ("org_id", "brief_id"),
+            ("intel_briefs.org_id", "intel_briefs.id"),
+            name="fk_brief_items_org_brief",
+        ),
+        ForeignKeyConstraint(
+            ("org_id", "item_id"),
+            ("intel_check_items.org_id", "intel_check_items.id"),
+            name="fk_brief_items_org_item",
+        ),
         UniqueConstraint("brief_id", "item_id", name="uq_brief_items_brief_item"),
         Index("ix_brief_items_org_id", "org_id"),
         Index("ix_brief_items_brief_id", "brief_id"),
     )
 
-    brief_id = Column(String(36), ForeignKey("intel_briefs.id"), nullable=False)
-    item_id = Column(String(36), ForeignKey("intel_check_items.id"), nullable=False)
+    brief_id = Column(String(36), nullable=False)
+    item_id = Column(String(36), nullable=False)
     section = Column(String(64), nullable=True)
     sort_order = Column(Integer, nullable=False, default=0,
                         server_default=text("0"))
 
 
 class IntelAlert(_Common, Base):
-    """One manager reminder for a check item (提醒表)."""
+    """One manager reminder for a check item (提醒表).
+
+    The item reference is a composite (org_id, id) foreign key
+    (M15): the check item must belong to the same org as the alert,
+    enforced by the database itself.
+    """
 
     __tablename__ = "intel_alerts"
     __table_args__ = (
+        ForeignKeyConstraint(
+            ("org_id", "item_id"),
+            ("intel_check_items.org_id", "intel_check_items.id"),
+            name="fk_alerts_org_item",
+        ),
         CheckConstraint(
             "alert_type IN ('same_day_high_relevance')",
             name="ck_alerts_alert_type",
@@ -213,7 +254,7 @@ class IntelAlert(_Common, Base):
         Index("ix_alerts_manager_id", "manager_id"),
     )
 
-    item_id = Column(String(36), ForeignKey("intel_check_items.id"), nullable=False)
+    item_id = Column(String(36), nullable=False)
     manager_id = Column(String(36), nullable=False)
     alert_type = Column(String(64), nullable=False)
     status = Column(String(16), nullable=False, default="pending",

@@ -18,7 +18,9 @@ enterprise information, or customer names appear anywhere.
   value, UNIQUE (org_id, issue_no) on intel_briefs, UNIQUE
   (brief_id, item_id) on intel_brief_items, and the exactly-one-target
   CHECK on intel_approvals (item_id or brief_id, never both, never
-  neither)
+  neither). Cross-org references are composite (org_id, id) foreign
+  keys (M15) with UNIQUE (org_id, id) on the referenced tables, so
+  the database itself rejects a cross-org write.
 - src/schemas.py: Pydantic schemas mirroring the models, including an
   exactly-one-target validator for approvals
 - src/constraints.py: application-level constraint helpers
@@ -26,9 +28,10 @@ enterprise information, or customer names appear anywhere.
   create_approval); the database constraints remain the final enforcer.
   Cross-org reference checks live here too (validate_reference_org,
   validate_approval_org, validate_brief_item_org, validate_alert_org,
-  create_brief_item, create_alert): the foreign keys link IDs only,
-  so these helpers refuse a cross-org reference before insert.
-  The database layer does NOT enforce cross-org consistency.
+  create_brief_item, create_alert): they refuse a cross-org reference
+  before insert with a readable error. The composite (org_id, id)
+  foreign keys (M15) enforce the same rule at the database layer,
+  so even a direct SQL write that bypasses these helpers fails.
 - src/migration.py: upgrade / downgrade / drift-check helpers around
   the Alembic migration (drift measured on SQLite only)
 - alembic/versions/0001_create_intel_tables.py: the migration
@@ -36,10 +39,11 @@ enterprise information, or customer names appear anywhere.
   dependency order)
 - alembic/env.py, alembic.ini: Alembic environment; the database URL
   comes from INTEL_MODELS_DATABASE_URL
-- tests/test_intel_models.py: 53 tests, including the 3 platform
-  acceptance criteria, the cross-org reference tests (M8) and the
+- tests/test_intel_models.py: 59 tests, including the 3 platform
+  acceptance criteria, the cross-org reference tests (M8), the
+  composite-foreign-key direct-SQL tests (M15) and the
   drift-scope test (M9)
-- scripts/mutation_check.py: mutation self-proof (9 mutations, all
+- scripts/mutation_check.py: mutation self-proof (10 mutations, all
   must be caught)
 - scripts/drift_scope_check.py: drift-scope check (M9) -- every
   drift claim in the sample must be scoped to SQLite; fails on any
@@ -55,8 +59,8 @@ bash setup.sh
 with pytest is available, installs `requirements.txt`, then runs
 five steps and prints `SELFTEST: PASS` only if all pass:
 
-1. `pytest -q tests/` — 53 passed
-2. `python3 scripts/mutation_check.py` — MUTATION CHECK: PASS (9/9)
+1. `pytest -q tests/` — 59 passed
+2. `python3 scripts/mutation_check.py` — MUTATION CHECK: PASS (10/10)
 3. `alembic check` on a scratch SQLite database — zero drift
    ("No new upgrade operations detected")
 4. `python3 scripts/drift_scope_check.py` — DRIFT SCOPE CHECK: PASS
@@ -107,12 +111,11 @@ INTEL_MODELS_DATABASE_URL=sqlite:////tmp/intel-drill.db alembic downgrade base
   proceed to the production database after the drill run passes.
   Never use the production database as the test environment.
   Database credentials come only from environment variables.
-- Cross-org references: the foreign keys link IDs only; the
-  database does not check that a referenced row belongs to the same
-  org. The API layer must call the `src/constraints.py` cross-org
-  checks before insert (early, readable errors). Production may add
-  composite foreign keys (org_id, id) or a trigger so the database
-  enforces it too.
+- Cross-org references: every cross-table reference is a composite
+  (org_id, id) foreign key (M15), so the database rejects a
+  cross-org write, including a direct SQL write that bypasses the
+  API layer. The API layer still calls the `src/constraints.py`
+  cross-org checks before insert (early, readable errors).
 - `intel_check_items.item_id` references the intel item, which lives
   outside this work order's five tables; the column is a plain UUID
   reference on purpose. `intel_approvals.item_id` /
