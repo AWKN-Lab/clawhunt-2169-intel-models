@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.tmp-pip/
+.drill-check.db
+intel_models.db
+*.pyc
