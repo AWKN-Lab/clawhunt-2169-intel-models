@@ -500,6 +500,33 @@ def test_m15_direct_sql_cross_org_alert_rejected(session):
     session.rollback()
 
 
+def test_m19_direct_sql_cross_org_brief_item_item_rejected(session):
+    """M19: direct SQL brief item in org A pointing at an org-B item fails.
+
+    The fifth composite foreign key (fk_brief_items_org_item) must
+    reject a brief-item row whose check item belongs to another org,
+    even for a raw SQL INSERT that bypasses every helper. This is the
+    one direct-SQL counterexample the M15 set was missing: brief item
+    -> brief was covered, brief item -> check item was not.
+    """
+    item_b = make_item(session, org=ORG_B)
+    brief = make_brief(session, org=ORG_A)
+    session.commit()
+    with pytest.raises(IntegrityError):
+        session.execute(
+            text(
+                "INSERT INTO intel_brief_items (id, org_id, created_at,"
+                " updated_at, brief_id, item_id, section, sort_order)"
+                " VALUES (:id, :org, :now, :now, :brief, :item,"
+                " 'headlines', 1)"
+            ),
+            {"id": _uid(), "org": ORG_A, "now": _now(),
+             "brief": brief.id, "item": item_b.id},
+        )
+        session.flush()
+    session.rollback()
+
+
 def test_m15_direct_sql_same_org_allowed(session):
     """M15 control: direct SQL same-org writes still pass."""
     item = make_item(session, org=ORG_A)

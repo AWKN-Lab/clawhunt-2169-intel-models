@@ -26,9 +26,12 @@ M9: cross-org reference check disabled in constraints (M8 guard
 M10: composite (org_id, id) foreign key removed from models (M15
     guard switched off) -> direct-SQL cross-org alert test must
     fail (the database no longer rejects the write).
+M11: composite (org_id, id) foreign key on brief items removed
+    from models (M19 guard switched off) -> direct-SQL cross-org
+    brief-item-to-item test must fail.
 
 Run: python3 scripts/mutation_check.py
-Exit 0 only if all 10 mutations are caught.
+Exit 0 only if all 11 mutations are caught.
 """
 from __future__ import annotations
 
@@ -150,6 +153,14 @@ MUTATIONS = [
      '        ),\n',
      "",
      "test_m15_direct_sql_cross_org_alert_rejected"),
+    ("M11", "src/models.py",
+     '        ForeignKeyConstraint(\n'
+     '            ("org_id", "item_id"),\n'
+     '            ("intel_check_items.org_id", "intel_check_items.id"),\n'
+     '            name="fk_brief_items_org_item",\n'
+     '        ),\n',
+     "",
+     "test_m19_direct_sql_cross_org_brief_item_item_rejected"),
 ]
 
 
